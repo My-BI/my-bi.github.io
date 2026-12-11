@@ -15,6 +15,7 @@
     document.documentElement.dataset.theme = resolved;
     document.querySelectorAll(".theme-seg button").forEach(function (b) {
       b.classList.toggle("on", b.dataset.mode === mode);
+      b.setAttribute("aria-pressed", b.dataset.mode === mode ? "true" : "false");
     });
   }
   var themeMode = "system";
@@ -31,31 +32,26 @@
     media.addEventListener("change", function () { if (themeMode === "system") applyTheme(themeMode); });
   }
 
-  // ---- Top bar fit: collapse by MEASUREMENT, not by guessed breakpoints -----------------------
-  // The tab row's width depends on how many tabs a page has and how long their labels are, so a
-  // fixed media query either collapses too early on some pages or lets the tabs run into the centred
-  // mark on others (which is exactly what happened at ~1000px). Instead the natural widths are
-  // measured once, then compared against the bar on every resize:
-  //   1. tabs collide with the mark   -> tab row becomes a burger
-  //   2. actions still collide        -> theme + Download fold behind one icon
+  // ---- Top bar ------------------------------------------------------------------------------
+  // The bar is a row of hairline cells: mark, tabs, then theme and Download at the far right. Every
+  // page carries the same four tabs, so where it folds is a fixed width in site.css (960px: tabs
+  // into a drop-down behind the menu button; 600px: the theme segment into one cycling button).
+  // This script only supplies the parts that need behaviour.
   var navEl = document.querySelector(".nav");
-  var navInner = navEl && navEl.querySelector(".nav-inner");
-  if (navEl && navInner) {
+  if (navEl) {
     var tabsEl = navEl.querySelector(".nav-tabs");
-    var brandEl = navEl.querySelector(".brand");
     var actionsEl = navEl.querySelector(".nav-actions");
     var burger = navEl.querySelector(".nav-burger");
 
     // The home page IS the download page: its hero carries the store badges a few hundred pixels
-    // below the bar, so a bar button that only scrolls back to them is noise. Removed before the
-    // widths are measured, or the bar would collapse against a button that is no longer there.
+    // below the bar, so a bar button that only scrolls back to them is noise.
     var path = location.pathname.replace(/\/+$/, "/");
     if (/(^|\/)(index\.html)?$/.test(path)) {
       var homeDl = navEl.querySelector('.nav-actions a[href="#download"]');
       if (homeDl) homeDl.remove();
     }
 
-    // When the actions no longer fit, the theme segment collapses to ONE button showing the current
+    // On a phone the theme segment collapses to ONE button showing the current
     // mode; pressing it steps to the next one — system, light, dark, round again — rather than
     // opening the three as a dropdown. Three mutually exclusive states you can cycle do not need a
     // menu, least of all one hanging off the bar on a phone. Download stays visible as its own
@@ -78,7 +74,7 @@
       var key = themeNow();
       var next = THEME_ORDER[(THEME_ORDER.indexOf(key) + 1) % THEME_ORDER.length];
       themeBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" ' +
-        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        'stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
         (THEME_ICON[key] || THEME_ICON.system) + '</svg>';
       // The label says where a press goes, since the icon already says where you are.
       themeBtn.title = THEME_NAME[key] + " theme — switch to " + THEME_NAME[next].toLowerCase();
@@ -92,40 +88,8 @@
       });
     }
 
-    // Natural widths, taken while nothing is collapsed. Cached: re-measuring mid-collapse would
-    // read the COLLAPSED width and the bar would then oscillate between the two states.
-    var nat = null;
-    function measure() {
-      navEl.classList.remove("nav-compact", "nav-actions-compact");
-      nat = {
-        tabs: tabsEl ? tabsEl.offsetWidth : 0,
-        brand: brandEl ? brandEl.offsetWidth : 0,
-        actions: actionsEl ? actionsEl.offsetWidth : 0,
-        burger: 38, more: 38
-      };
-    }
-    var GAP = 28;   // clearance each side of the mark, so "fits" never means "just touches"
-    function fit() {
-      if (!nat) measure();
-      // The mark is ABSOLUTELY CENTRED, so the test is not "do the three zones sum to less than the
-      // bar" — that stays true long after the tabs have already run into the mark. Each side zone
-      // only gets the space between the bar edge and the mark's edge, so compare against THAT.
-      var cs = getComputedStyle(navInner);
-      var avail = navInner.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-      var side = avail / 2 - nat.brand / 2 - GAP;
-      navEl.classList.toggle("nav-compact", nat.tabs > side);
-      navEl.classList.toggle("nav-actions-compact", nat.actions > side);
-    }
-    measure();
-    fit();
-    window.addEventListener("resize", fit, { passive: true });
-    // Fonts land after first paint and change the measured widths, so re-measure once they do.
-    if (document.fonts && document.fonts.ready) {
-      document.fonts.ready.then(function () { measure(); fit(); });
-    }
-
     // Drawer title. Built here rather than in nine HTML files, and it stays hidden until the tab
-    // row becomes a drawer (the CSS decides), so the bar itself never grows a stray label.
+    // row becomes a drop-down (the CSS decides), so the bar itself never grows a stray label.
     if (tabsEl && !tabsEl.querySelector(".nav-drawer-head")) {
       var head = document.createElement("span");
       head.className = "nav-drawer-head";
@@ -192,17 +156,14 @@
     navEl.querySelectorAll(".nav-tabs a, .nav-actions a").forEach(function (a) {
       a.addEventListener("click", function () { setOpen(false); });
     });
-  }
-
-  // Subtle shadow on the nav once the page is scrolled.
-  var nav = document.querySelector(".nav");
-  if (nav) {
-    var onScroll = function () {
-      // rgba(0,0,0.8) was a typo for rgba(0,0,0,.8): an invalid colour, so the shadow never drew.
-      nav.style.boxShadow = window.scrollY > 8 ? "0 8px 24px -16px rgba(0,0,0,.8)" : "none";
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    onScroll();
+    // Widening the window past the fold leaves no menu button to close the drop-down with, so close
+    // it on the way (the scrim would otherwise stay over the page).
+    var foldMq = window.matchMedia && window.matchMedia("(max-width: 960px)");
+    if (foldMq) {
+      var onFold = function () { if (!foldMq.matches) setOpen(false); };
+      if (foldMq.addEventListener) foldMq.addEventListener("change", onFold);
+      else if (foldMq.addListener) foldMq.addListener(onFold);
+    }
   }
 
   var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
